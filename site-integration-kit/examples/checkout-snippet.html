@@ -1,0 +1,99 @@
+<!-- Cole antes de </body> para ativar visitas no painel. -->
+<script defer src="/api/painel-tracker.php"></script>
+
+<!-- Exemplo mínimo de Pix. Adapte os campos ao formulário real do site. -->
+<form id="pixForm">
+  <input name="name" placeholder="Nome" required>
+  <input name="email" placeholder="Email" required>
+  <input name="phone" placeholder="Telefone" required>
+  <input name="document" placeholder="CPF/CNPJ" required>
+  <input name="amount" placeholder="Valor" value="10,00" required>
+  <button type="submit">Gerar Pix</button>
+</form>
+
+<img id="pixQr" alt="QR Code Pix" hidden>
+<textarea id="pixCode" readonly></textarea>
+<button id="pixCopy" type="button" hidden>Copiar Pix</button>
+<p id="pixMessage"></p>
+
+<script>
+let currentPayment = null;
+
+async function markPixCopied(payment) {
+  if (!payment) return;
+
+  await fetch('/api/pix-status.php', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({
+      panel_payment_id: payment.panel_payment_id || payment.panel_pix_id || payment.id || '',
+      panel_reference: payment.panel_reference || payment.reference || payment.identifier || '',
+      transaction_id: payment.transaction_id || '',
+    }),
+    keepalive: true,
+  }).catch(() => {});
+}
+
+document.getElementById('pixForm').addEventListener('submit', async function (event) {
+  event.preventDefault();
+
+  const form = new FormData(event.currentTarget);
+  const message = document.getElementById('pixMessage');
+  const qr = document.getElementById('pixQr');
+  const code = document.getElementById('pixCode');
+  const copy = document.getElementById('pixCopy');
+
+  message.textContent = 'Gerando Pix...';
+  qr.hidden = true;
+  copy.hidden = true;
+  code.value = '';
+  currentPayment = null;
+
+  try {
+    const response = await fetch('/api/criar-pix.php', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        amount: form.get('amount'),
+        description: 'Pagamento do site',
+        code: 'checkout',
+        customer: {
+          name: form.get('name'),
+          email: form.get('email'),
+          phone: form.get('phone'),
+          document: form.get('document'),
+        },
+      }),
+    });
+
+    const payment = await response.json();
+    if (!response.ok || !payment.success) {
+      throw new Error(payment.message || 'Não foi possível gerar Pix.');
+    }
+
+    code.value = payment.pix_code;
+    currentPayment = payment;
+    qr.src = payment.qr_code_base64
+      ? (payment.qr_code_base64.startsWith('data:image') ? payment.qr_code_base64 : 'data:image/png;base64,' + payment.qr_code_base64)
+      : payment.qr_code_url;
+    qr.hidden = false;
+    copy.hidden = false;
+    message.textContent = 'Pix gerado.';
+  } catch (error) {
+    message.textContent = error.message;
+  }
+});
+
+document.getElementById('pixCopy').addEventListener('click', async function () {
+  const code = document.getElementById('pixCode');
+  if (!code.value) return;
+
+  await navigator.clipboard.writeText(code.value).catch(() => {
+    code.select();
+    document.execCommand('copy');
+  });
+
+  await markPixCopied(currentPayment);
+  document.getElementById('pixMessage').textContent = 'Pix copiado.';
+});
+</script>
